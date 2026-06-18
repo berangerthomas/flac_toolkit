@@ -1,5 +1,49 @@
 # Changelog
 
+## [1.1.0] - 2026-06-18
+
+### Fixed
+
+- **BUG-1 — `--workers 0` crash**: `_cap_workers()` now raises `ValueError` for values < 1; `validate` and `repair` parsers use a `positive_int` type to reject `--workers 0` at argument parsing time.
+- **BUG-2 — Output filename collision**: `--output` default changed from a sentinel string to `None`. The HTML report name is derived from the first target path only when the user does not specify `--output`.
+- **BUG-3 — Case-sensitive FLAC scan**: `find_flac_files()` now uses `path.rglob('*')` with `p.suffix.lower() == '.flac'`, finding `.FLAC`, `.Flac`, etc. on case-sensitive filesystems.
+- **RFC-1 — SS-01 bit-depth check**: Replaced the incorrect 4–24 limit (streamable subset) with the correct FLAC range (4–32 bits per sample, RFC §8.2). Values > 24 bits are reported as info, not warning.
+- **RFC-2 — MH-01/MH-02 double reporting**: Merged the two checks that both triggered on block type 127. Types 7–126 are now `INFO`; type 127 alone is `ERROR`.
+- **RFC-3 — PADDING content not verified**: Added `PA-01` check that validates all padding bytes are zero (RFC §8.3).
+
+### Changed
+
+- **`main.py` removed**: Legacy entry point deleted. Use `python -m flac_toolkit` or the installed `flac_toolkit` script.
+- **Dev docs relocated**: `flac_rfc9639_conformite.md` and `flac_toolkit_improvement.md` moved to `docs/dev/`.
+- **`pyproject.toml`**: Added `[project.scripts]` entry point (`flac_toolkit = "flac_toolkit.cli:main"`), `[tool.setuptools.package-data]` for the HTML template, and tool configuration sections for `ruff` and `mypy`.
+- **HTML template extracted**: The ~880‑line HTML/JS/CSS template moved from a Python string literal in `dataframe.py` to `flac_toolkit/templates/report.html`, loaded via `importlib.resources`.
+
+### Removed
+
+- **DEAD-2 — `_read_byte()`**: Unused helper removed from `validator.py`.
+- **DEAD-3 — Redundant import in `replaygain.py`**: Local `from rich.progress import …` removed (module‑level import already exists via `flac_progress`).
+- **DEAD-4 — `import hashlib`**: Removed from `validator.py` (never used).
+- **DEAD-5 — `import sys`**: Removed from `cli.py` and `replaygain.py`; moved to module level in `repair.py`.
+
+### Refactored
+
+- **DEAD-1 — `_crc16()` documented**: Method kept but annotated with a docstring explaining it is intentionally unused (frame footer validation causes false positives; MD5 suffices).
+- **FACTOR-1 — Tag extraction helper**: 9 repeated `(tags.get('key') or [''])[0]` patterns replaced by a single `_get_tag(tags, key)` call in `analyzer.py`.
+- **FACTOR-2 — `collect_flac_files()`**: Extracted the `find_flac_files` + empty‑check pattern from `validate()`, `repair()`, and `replaygain()` into a shared helper in `core.py`.
+- **FACTOR-3 — Worker display accuracy**: Replaced `os.cpu_count()` as the default fallback with `_DEFAULT_MAX_WORKERS = min(32, (os.cpu_count() or 1) + 4)`, matching Python's `ProcessPoolExecutor` default.
+- **FACTOR-4 — PEP 8 formatting**: `_copy_metadata()` in `repair.py` now uses one statement per line.
+- **MODERN-1 — Built-in generics**: All `typing.List`, `typing.Dict`, `typing.Optional`, `typing.Tuple` replaced with `list`, `dict`, `X | None`, `tuple` throughout the package.
+- **MODERN-3 — Instance variable → local**: `self._blocking_strategy_fixed` removed from `__init__`; the value is now a local variable in `_validate_frames()`.
+
+### Documentation
+
+- **README rewritten**: Sober, factual style; all code examples use `python -m flac_toolkit` instead of the legacy `python main.py`; added project structure tree, validation checklist, and three screenshots (`docs/running.png`, `docs/report.png`, `docs/individual_file_modal.png`).
+- **CHANGELOG.md updated**: This entry.
+
+### Tests
+
+- **Test skeleton created**: `tests/__init__.py`, `tests/conftest.py`, `tests/test_core.py` with coverage for `_cap_workers` rejection and case‑insensitive `find_flac_files`.
+
 ## [1.0.0] - 2026-03-05
 
 ### Added
@@ -79,8 +123,6 @@
 - **Dedupe mode**: `-w`/`--workers` option for parallel processing
 
 ### Improved
-
-- **Dedupe HTML report**: Visual grouping with distinct colors per duplicate group
 - **Dedupe HTML report**: Added "Group" column to easily identify duplicate sets
 
 ## [0.2.0] - 2026-01-13

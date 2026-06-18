@@ -1,153 +1,230 @@
 # FLAC Toolkit
 
-A command-line tool for the analysis and repair of FLAC audio files. This tool can :
-* identify issues from invalid filenames, metadata inconsistencies, to low-level structural corruption,
-* repair corrupted FLAC files,
-* calculate and apply album and track ReplayGain tags,
-* detect duplicate tracks, based on audio information.
+Command-line tool for FLAC audio file analysis, repair, ReplayGain tagging, and duplicate detection.
 
-## Key Features
+Validates files against **RFC 9639** (FLAC specification, IETF, December 2024), generates interactive HTML reports, re-encodes corrupted files, calculates EBU R 128 ReplayGain, and groups audio duplicates by MD5 signature.
 
-* **Comprehensive Validation:** Uses RFC 9639 binary parsing including STREAMINFO, metadata blocks, first-frame CRC-8 verification, and audio MD5 checksum to rigorously validate FLAC files.
-* **Interactive HTML Reporting:** Generates an HTML report with sorting, filtering, and copy-to-clipboard functionality.
-* **Machine-Readable JSON Export:** Every `validate` run also produces a `.json` data file containing all results. This file can be used to regenerate the HTML report without re-scanning (via `report` command), or consumed by external tools and scripts.
-* **Structural Analysis:** Detects common corruption indicators like oversized PADDING blocks.
-* **Data Structure Check:** Identifies data inconsistencies that may indicate file corruption.
-* **Universal Filename Validation:** Checks for invalid filenames using a strict, universal ruleset. The generated report includes detailed reasons for any validation failures.
-* **Automated Re-encoding (`repair` mode):**
-  * **Identifies and re-encodes** files with structural errors to produce a valid version.
-  * Quarantines original files in a `_flac_toolkit_quarantine` folder (or deletes originals with `--no-backup`).
-  * Preserves original filenames for repaired files.
-  * Uses the native `flac` encoder (significantly faster than ffmpeg), with fallback to `ffmpeg` if unavailable.
-* **ReplayGain Calculation:** Applies track and album ReplayGain tags based on the EBU R 128 standard (-18 LUFS).
-* **Duplicate Detection (`--check-duplicates` in `validate`):**
-  * Scans audio MD5 signatures to find files with identical audio content.
-  * Distinguishes **strict duplicates** (byte-for-byte identical) from **audio-only duplicates** (same audio, different metadata).
-  * Reuses the MD5 signatures already computed during validation — no extra I/O — and adds a **Duplicates** tab directly in the validation report.
-  * Helps clean up libraries with multiple copies of the same tracks.
-* **Status Classification:** Classifies files as `VALID`, `VALID (with warnings)`, or `INVALID`.
+---
 
-## Prerequisites
+## Features
 
-* Python 3.12+
-* Required Python packages: `mutagen`, `unidecode`, `pyloudnorm`, `soundfile`, `numpy`, `pandas`, `rich`, `pathvalidate`.
-* **For Repair Only:** `flac` command-line tool and/or `ffmpeg` installed and available in your system's PATH. (Analysis is now fully standalone).
+- **RFC 9639 validation** — binary-level parsing: STREAMINFO, metadata blocks, first-frame CRC-8, audio MD5 checksum.
+- **Interactive HTML report** — sortable, filterable table with per-file RFC 9639 popup; copy-to-clipboard (text, JSON, Markdown).
+- **Machine-readable JSON export** — every `validate` run produces a `.json` data file. Regenerate the HTML at any time via `report` (no re-scan). Usable by external scripts.
+- **Automated repair** — identifies structurally corrupted files, re-encodes them with `flac` or `ffmpeg`, preserves metadata, quarantines originals.
+- **ReplayGain** — per‑track and per‑album loudness normalisation (EBU R 128, −18 LUFS).
+- **Duplicate detection** — groups files by audio MD5, distinguishes strict (byte‑identical) from audio‑only duplicates. Adds a **Duplicates** tab to the HTML report.
+- **Parallel processing** — `--workers N` for concurrent validation / repair.
+
+---
+
+## Requirements
+
+- Python ≥ 3.12
+- Dependencies: `mutagen`, `unidecode`, `pyloudnorm`, `soundfile`, `numpy`, `pandas`, `rich`, `pathvalidate`
+- **Repair only**: `flac` and/or `ffmpeg` on `PATH`
+
+---
 
 ## Installation
 
-1. Clone the repository.
-2. Install the required Python packages (e.g., using uv):
+```bash
+git clone https://github.com/berangerthomas/flac_toolkit.git
+cd flac_toolkit
 
-   ```bash
-   uv sync
-   ```
+# Using uv (recommended) or pip
+uv sync
+# or: pip install -e .
+```
 
-3. Ensure `flac` and/or `ffmpeg` are installed if you intend to use the `repair` mode.
+Install `flac` or `ffmpeg` if you plan to use the `repair` command:
+
+| OS      | Command                          |
+|---------|----------------------------------|
+| macOS   | `brew install flac ffmpeg`       |
+| Debian  | `apt install flac ffmpeg`        |
+| Windows | Download from rarewares.org / ffmpeg.org and add to `PATH` |
+
+---
 
 ## Usage
 
-The script is run from the command line with the following structure:
-
 ```bash
-python main.py [mode] [options] [TARGET_PATHS]...
+python -m flac_toolkit <command> [options] <target_paths...>
 ```
 
-![Running the tool](docs/running.jpg)
+![Running the tool](docs/running.png)
 
-### Modes
+### Commands
 
-* `validate`: Validates target files against RFC 9639 and generates an HTML report.
-  * Generates an interactive **HTML Report** (default: `flac_validation_report_<target>.html`).
-  * Displays a summary in the console.
-  * Use `--check-duplicates` to also detect audio duplicates and include a **Duplicates** tab in the same report (no extra I/O — MD5s are reused from validation).
-* `repair`: Analyzes files and **re-encodes** any that are structurally invalid.
-  * **Quarantine:** Original files are moved to a `_flac_toolkit_quarantine` subfolder (or deleted with `--no-backup`).
-  * **Seamless Replacement:** The repaired file replaces the original with the same name.
-  * Use `--force` to re-encode all target files, regardless of their status.
-* `report`: Regenerates an HTML report from a previously saved `.json` data file (no re-scan required). Useful to refresh the report after a template update, or to share/archive results separately from the HTML.
-
-* `replaygain`: Calculates and applies ReplayGain tags (both track and album) to the target files.
+| Command        | Purpose                                                      |
+|----------------|--------------------------------------------------------------|
+| `validate`     | Analyse FLAC files against RFC 9639; produce HTML + JSON report. |
+| `repair`       | Re-encode files that fail validation (or all, with `--force`).   |
+| `replaygain`   | Calculate and write track + album ReplayGain tags.               |
+| `report`       | Regenerate HTML from a saved `.json` file (no re‑scan).          |
 
 ### Options
 
-* `--output`, `-o`: Used with `validate` and `report` modes. Specify the output path for the HTML report.
-* `--check-duplicates`: Used with `validate` mode. Detects audio duplicates by grouping files that share the same audio MD5 (already computed during validation — zero extra I/O). Adds a **Duplicates** tab to the validation HTML report showing audio-only and strict duplicate groups.
-* `--force`: Used with `repair` mode. Forces re-encoding of all files, even if they are valid.
-* `--no-backup`: Used with `repair` mode. Deletes original files instead of quarantining them (saves disk space).
-* `--assume-album`: Used with `replaygain` mode. Treats all processed files as a single album for ReplayGain calculation.
-* `-w`, `--workers`: Number of parallel workers for faster processing (available in `validate` and `repair` modes).
-* `-v`, `--verbose`: Enables detailed debug output.
-* `-q`, `--quiet`: Suppresses all informational output, showing only errors.
+| Option                  | Applies to       | Effect                                              |
+|-------------------------|------------------|-----------------------------------------------------|
+| `-o`, `--output`        | validate, report | Output path for the HTML report (auto‑derived if omitted). |
+| `-w`, `--workers N`     | validate, repair | Number of parallel workers (≥ 1).                   |
+| `--check-duplicates`    | validate         | Enable the Duplicates tab (reuses MD5 from validation). |
+| `--force`               | repair           | Re‑encode all files, even if valid.                 |
+| `--no-backup`           | repair           | Delete original files instead of quarantining.      |
+| `--assume-album`        | replaygain       | Treat all input files as a single album.            |
+| `-v`, `--verbose`       | all              | Debug-level output.                                 |
+| `-q`, `--quiet`         | all              | Errors only.                                        |
 
-### Examples
+---
 
-* **Validate a single file:**
+## Examples
 
-  ```bash
-  python main.py validate path/to/my_song.flac
-  ```
+### Validate a single file
 
-* **Validate all FLAC files in a directory (recursive):**
+```bash
+python -m flac_toolkit validate song.flac
+```
 
-  ```bash
-  python main.py validate path/to/my_music/
-  ```
+### Validate an entire library recursively
 
-* **Automatically repair all problematic files in a directory:**
+```bash
+python -m flac_toolkit validate ~/Music/
+```
 
-  ```bash
-  python main.py repair path/to/my_library/
-  ```
+Output: `flac_validation_report_Music.html` + `.json`.
 
-* **Force re-encoding on a selection of files:**
+### Validate and detect duplicates in one pass
 
-  ```bash
-  python main.py repair --force file1.flac another_file.flac
-  ```
+```bash
+python -m flac_toolkit validate --check-duplicates ~/Music/
+```
 
-* **Apply ReplayGain to an album directory:**
+The HTML report gains a **Duplicates** tab showing groups of files that share the same audio content. No extra I/O — MD5 values from validation are re-used.
 
-  ```bash
-  python main.py replaygain path/to/an_album/
-  ```
+### Repair only invalid files
 
-* **Validate and check for duplicates in one pass:**
+```bash
+python -m flac_toolkit repair ~/Music/
+```
 
-  ```bash
-  python main.py validate --check-duplicates path/to/my_library/
-  ```
+Originals are moved to `_flac_toolkit_quarantine/`. Repaired files replace the originals.
 
-* **Regenerate an HTML report from saved JSON data (no re-scan):**
+### Force re-encode specific files
 
-  ```bash
-  python main.py report flac_validation_report_my_library.json
-  ```
+```bash
+python -m flac_toolkit repair --force broken1.flac broken2.flac
+```
 
-* **Regenerate with a custom output name:**
+Quarantine `--no-backup` deletes originals instead.
 
-  ```bash
-  python main.py report data.json -o my_report.html
-  ```
+### Apply ReplayGain tags
 
-* **Find duplicate files in your library (standalone):**
+```bash
+python -m flac_toolkit replaygain ~/Music/AnAlbum/
+```
 
-  ```bash
-  python main.py dedupe path/to/my_library/
-  ```
+Adds `REPLAYGAIN_TRACK_GAIN`, `REPLAYGAIN_TRACK_PEAK`, `REPLAYGAIN_ALBUM_GAIN`, `REPLAYGAIN_ALBUM_PEAK` and `REPLAYGAIN_REFERENCE_LOUDNESS` to each file.
 
-![Duplicates HTML report](docs/audio_duplicates_html_report.jpg)
+If the directory contains multiple albums, use `--assume-album` to treat everything as one:
 
-## Understanding the `validate` Output
+```bash
+python -m flac_toolkit replaygain --assume-album *.flac
+```
 
-The HTML report for each file includes the following sections:
+### Regenerate an HTML report from saved JSON
 
-![Example Analysis Output](docs/example_1.jpg)
+```bash
+python -m flac_toolkit report flac_validation_report_Music.json
+```
 
-* **Status:** Overall file validity assessment (`VALID`, `VALID (with warnings)`, or `INVALID`).
-* **Audio Information:** Basic metadata like duration, sample rate, and channels.
-* **Metadata Block Structure:** Technical view of the file's internal metadata structure.
-* **MD5 Verification:** Header MD5 compared against the calculated MD5 of the audio data.
-* **Validation Results:** Errors, warnings, and informational notes with RFC 9639 references.
-* **Tags:** Vorbis comment tags including ReplayGain values when present.
+Useful after a template update or to produce an HTML from a JSON that was archived / shared.
 
-When `--check-duplicates` is used, the report gains a second **Duplicates** tab listing all files that share the same audio content, grouped by audio MD5 and classified as **Audio-Only** or **Strict** (byte-for-byte identical) duplicates.
+---
+
+## HTML Report
+
+The report is a self‑contained HTML file using [Tabulator](https://tabulator.info/) for the table. No server or internet connection is required once loaded (CDN resources are fetched on first open).
+
+### Validation tab
+
+![Report overview](docs/report.png)
+
+Each file is represented as a row with clickable **Report** button that opens a modal with:
+
+- **File & Audio** — status, quality label, duration, bit depth, channels, bit rate, block size strategy, audio offset, audio size.
+- **MD5 Verification** — header MD5 vs. calculated MD5 (green/red indicator).
+- **Tags** — Vorbis comment fields (artist, album, title, etc.).
+- **Metadata Blocks** — table of type, size, offset.
+- **Errors, Warnings, Infos** — per‑check list with RFC 9639 section references; copy‑able as text, JSON, or Markdown.
+
+![Individual file modal](docs/individual_file_modal.png)
+
+Controls:
+- **Search box** — filters all columns (case‑insensitive).
+- **Status buttons** — All / Invalid / Warnings / Valid.
+- **Copy‑path buttons** — copy file or folder path to clipboard.
+
+### Duplicates tab
+
+When `--check-duplicates` is used, a second tab lists all duplicate groups with audio MD5, file paths, and type (Strict / Audio‑Only).
+
+---
+
+## Project Structure
+
+```
+flac_toolkit/
+├── __init__.py / __main__.py
+├── cli.py           # argparse dispatcher
+├── core.py          # logging, parallel execution, file discovery
+├── validator.py     # RFC 9639 validator
+├── analyzer.py      # comprehensive file analysis
+├── repair.py        # re-encoding, filename repair
+├── replaygain.py    # loudness measurement, tag writing
+├── dataframe.py     # DataFrame builder, HTML report generator
+├── dedupe.py        # duplicate group builder
+├── constants.py     # shared constants
+└── templates/
+    └── report.html  # HTML report template (loaded via importlib.resources)
+```
+
+---
+
+## What is Checked During Validation
+
+### General structure
+- File starts with `fLaC` marker.
+- STREAMINFO is the first metadata block and is present exactly once.
+- Exactly one metadata block has the `is_last` flag.
+- Block types 0–126 are valid; 127 is forbidden.
+
+### STREAMINFO
+- Block/padding sizes in valid ranges.
+- Sample rate ≤ 1 048 575 Hz; channels 1–8; bits per sample 4–32.
+- MD5 signature presence (all‑zero is a warning).
+- Frame size consistency indicators.
+
+### Metadata blocks
+- **PADDING**: multiple blocks allowed; all bytes must be zero (RFC §8.3).
+- **SEEKTABLE**: correct size (multiple of 18), sorted, no duplicate sample numbers, placeholders at end.
+- **VORBIS COMMENT**: valid vendor string, UTF‑8 comments, `NAME=VALUE` format, field names printable ASCII.
+- **CUESHEET**: CD‑DA lead‑in ≥ 2 seconds, track number constraints, ISRC validation, index ordering.
+- **PICTURE**: valid picture type 0–20, type‑1 must be `image/png`, correct structure.
+
+### Audio frames
+- First frame header is parsed and CRC‑8 verified.
+- Sync code, reserved bits, block size / sample rate / channel / bit‑depth fields are checked.
+- Multi‑frame scanning is intentionally omitted (false positives in compressed data); audio integrity is verified via MD5.
+
+### Streamable subset
+Basic checks for bit depth (4–24 bits as info), sample rate, block size limits.
+
+---
+
+## Related Documents
+
+- [RFC 9639](https://datatracker.ietf.org/doc/rfc9639/) — Free Lossless Audio Codec (FLAC), IETF, December 2024.
+- `flac_rfc9639_conformite.md` — internal design notes (moved to `docs/dev/`).
+- `flac_toolkit_improvement.md` — bug / enhancement tracking (moved to `docs/dev/`).

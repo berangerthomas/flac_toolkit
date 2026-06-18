@@ -1,7 +1,5 @@
 import logging
-import sys
 from pathlib import Path
-from typing import List, Tuple
 
 import numpy as np
 import pyloudnorm as pyln
@@ -24,7 +22,7 @@ def _normalize_audio_data(data: np.ndarray) -> np.ndarray:
     else:
         raise TypeError(f"Unsupported audio data type: {original_dtype}")
 
-def _calculate_track_replaygain(file_path: Path) -> Tuple[float, float, np.ndarray] | None:
+def _calculate_track_replaygain(file_path: Path) -> tuple[float, float, np.ndarray] | None:
     """Calculates loudness, peak, and returns the raw audio data to avoid re-reading."""
     try:
         data, rate = sf.read(file_path, always_2d=True)
@@ -38,12 +36,10 @@ def _calculate_track_replaygain(file_path: Path) -> Tuple[float, float, np.ndarr
         logging.error(f"✗ Failed to analyze track {file_path.name}: {e}")
         return None
 
-def process_album(album_files: List[Path]):
+def process_album(album_files: list[Path]):
     """
     Calculates and applies track and album ReplayGain to a list of files.
     """
-    from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn, TimeRemainingColumn, MofNCompleteColumn
-
     track_data = {}
     all_audio_data = []
 
@@ -67,12 +63,12 @@ def process_album(album_files: List[Path]):
         # Normalize each track before concatenating
         normalized_album_data = [_normalize_audio_data(d) for d in all_audio_data]
         concatenated_data = np.concatenate(normalized_album_data)
-        
+
         rate = sf.info(album_files[0]).samplerate
         meter = pyln.Meter(rate)
         album_loudness = meter.integrated_loudness(concatenated_data)
         album_peak = max(peak for _, peak in track_data.values())
-        
+
         album_gain_db = TARGET_LOUDNESS_LUFS - album_loudness
         album_gain_str = f"{album_gain_db:+.2f} dB"
         album_peak_str = f"{album_peak:.6f}"

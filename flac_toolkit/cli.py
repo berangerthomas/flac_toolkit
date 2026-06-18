@@ -5,7 +5,14 @@ Command-line interface for FLAC Toolkit with RFC 9639 validation.
 
 import logging
 import argparse
-import sys
+
+
+def positive_int(value: str) -> int:
+    """Argparse type validator: ensures value is an int >= 1."""
+    v = int(value)
+    if v < 1:
+        raise argparse.ArgumentTypeError(f"workers must be >= 1, got {v}")
+    return v
 
 
 def validate(args):
@@ -14,7 +21,7 @@ def validate(args):
     """
     from pathlib import Path
     from collections import defaultdict
-    from flac_toolkit.core import find_flac_files, run_parallel
+    from flac_toolkit.core import collect_flac_files, run_parallel
     from flac_toolkit.analyzer import analyze_flac_comprehensive
     from flac_toolkit.dataframe import create_dataframe, generate_html_report
 
@@ -23,15 +30,14 @@ def validate(args):
     target_paths = [Path(p) for p in args.target_paths]
 
     output_html = args.output
-    if output_html == 'flac_validation_report.html':  # default sentinal → derive from target
+    if output_html is None:  # User didn't specify → derive from target
         first_target = target_paths[0]
         target_name = first_target.stem if first_target.is_file() else (first_target.name or first_target.parent.name)
         safe_name = ''.join(c if c.isalnum() or c in '-_' else '_' for c in target_name)
         output_html = f'flac_validation_report_{safe_name}.html'
 
-    files = list(find_flac_files(target_paths))
+    files = collect_flac_files(target_paths)
     if not files:
-        logging.warning("No FLAC files found.")
         return
 
     results = run_parallel(files, analyze_flac_comprehensive, args.workers, "Validating files...")
@@ -88,7 +94,7 @@ def repair(args):
     Repair files based on validation. Use --force to re-encode all.
     """
     from pathlib import Path
-    from flac_toolkit.core import find_flac_files, run_parallel
+    from flac_toolkit.core import collect_flac_files, run_parallel
     from flac_toolkit.repair import repair_worker
 
     force = args.force
@@ -113,9 +119,8 @@ def repair(args):
     else:
         logging.warning("No encoder found (flac or ffmpeg required)")
 
-    files = list(find_flac_files(target_paths))
+    files = collect_flac_files(target_paths)
     if not files:
-        logging.warning("No FLAC files found.")
         return
 
     run_parallel(
@@ -133,7 +138,7 @@ def replaygain(args):
     from pathlib import Path
     from collections import defaultdict
     from mutagen.flac import FLAC
-    from flac_toolkit.core import find_flac_files
+    from flac_toolkit.core import collect_flac_files
     from flac_toolkit.replaygain import process_album
 
     assume_album = args.assume_album
@@ -141,9 +146,8 @@ def replaygain(args):
 
     logging.info("[bold magenta]REPLAYGAIN Mode[/bold magenta] - [white]Calculate and apply track/album ReplayGain[/white]\n" + "=" * 50)
 
-    files = list(find_flac_files(target_paths))
+    files = collect_flac_files(target_paths)
     if not files:
-        logging.warning("No FLAC files found.")
         return
 
     albums = defaultdict(list)
@@ -206,8 +210,8 @@ def main():
     # Validate command (primary)
     validate_parser = subparsers.add_parser('validate', help='Validate FLAC files against RFC 9639 specification and generate HTML report.')
     validate_parser.add_argument('target_paths', nargs='+', help='One or more files or directories to process.')
-    validate_parser.add_argument('-w', '--workers', type=int, default=None, help='Number of parallel workers.')
-    validate_parser.add_argument('-o', '--output', type=str, default='flac_validation_report.html', help='Path to the output HTML report.')
+    validate_parser.add_argument('-w', '--workers', type=positive_int, default=None, metavar='N', help='Number of parallel workers (>= 1).')
+    validate_parser.add_argument('-o', '--output', type=str, default=None, help='Path to the output HTML report (auto-derived if omitted).')
     validate_parser.add_argument('--check-duplicates', action='store_true', help='Also detect audio duplicates and include a Duplicates tab in the HTML report. Reuses MD5s already computed during validation (no extra I/O).')
 
     # Repair command
@@ -215,7 +219,7 @@ def main():
     repair_parser.add_argument('target_paths', nargs='+', help='One or more files or directories to process.')
     repair_parser.add_argument('--force', action='store_true', help='Force re-encoding on all files.')
     repair_parser.add_argument('--no-backup', action='store_true', help='Delete original files instead of quarantining (saves disk space).')
-    repair_parser.add_argument('-w', '--workers', type=int, default=None, help='Number of parallel workers.')
+    repair_parser.add_argument('-w', '--workers', type=positive_int, default=None, metavar='N', help='Number of parallel workers (>= 1).')
 
     # ReplayGain command
     replaygain_parser = subparsers.add_parser('replaygain', help='Calculate and apply ReplayGain tags.')

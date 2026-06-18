@@ -417,7 +417,7 @@ class ChecksumManager:
 
 ```python
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from tqdm import tqdm
+from rich.progress import Progress
 
 class BatchProcessor:
     def __init__(self, max_workers: int = None):
@@ -430,10 +430,11 @@ class BatchProcessor:
         results = []
         with ProcessPoolExecutor(max_workers=self.max_workers) as executor:
             futures = {executor.submit(operation, f): f for f in files}
-            with tqdm(total=len(files), desc="Processing") as pbar:
+            with Progress() as progress:
+                task = progress.add_task("Processing...", total=len(files))
                 for future in as_completed(futures):
                     results.append(future.result())
-                    pbar.update(1)
+                    progress.advance(task)
         return results
     
     def create_processing_queue(self, files: List[Path], priorities: Dict[Path, int]):
@@ -771,7 +772,7 @@ pyloudnorm
 numpy
 
 # Nouvelles suggérées
-tqdm              # Barres de progression
+rich              # Barres de progression et logging
 watchdog          # Surveillance de répertoires
 matplotlib        # Visualisations
 scipy             # Traitement du signal (interpolation, etc.)
@@ -1360,13 +1361,9 @@ def analyze_mode(target_paths: List[Path], config: FlacToolkitConfig, args):
     analyzer = FlacAnalyzer(config)
     results = []
     
-    # Avec barre de progression si tqdm disponible
-    try:
-        from tqdm import tqdm
-        iterator = tqdm(files, desc="Analyzing", unit="file")
-    except ImportError:
-        iterator = files
-        print_info("Install tqdm for progress bars: pip install tqdm")
+    # Avec barre de progression via rich
+    from rich.progress import track
+    iterator = track(files, description="Analyzing...")
     
     for file_path in iterator:
         try:

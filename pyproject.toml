@@ -19,6 +19,9 @@ dependencies = [
     "pathvalidate>=3.2,<4",
 ]
 
+[project.scripts]
+flac_toolkit = "flac_toolkit.cli:main"
+
 [tool.setuptools_scm]
 write_to = "flac_toolkit/_version.py"
 
@@ -26,6 +29,25 @@ write_to = "flac_toolkit/_version.py"
 include = ["flac_toolkit*"]
 exclude = ["music*", "docs*", "tests*"]
 
+[tool.setuptools.package-data]
+flac_toolkit = ["templates/*.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["flac_toolkit"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = false
+ignore_missing_imports = true

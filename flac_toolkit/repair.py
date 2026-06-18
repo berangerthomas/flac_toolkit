@@ -1,4 +1,5 @@
 import re
+import sys
 import shutil
 import subprocess
 import logging
@@ -78,15 +79,13 @@ def reencode_flac(input_path: Path, no_backup: bool = False) -> Path | None:
             else:
                 last_error = result.stderr.strip()
                 logging.error(f"[red]✗[/red] Re-encode failed ([bold]ffmpeg[/bold]): {last_error}")
-        
+
         if not success:
             logging.error("[red]✗[/red] No functional re-encoding tool ([bold]flac, ffmpeg[/bold]) found or encoding failed.")
-            
+
             # Log the failure and accumulate the command line to a retry script
             log_file = "failed_repairs_retry.bat"
             try:
-                import sys
-                
                 # Format error lines as batch comments
                 error_comments = ""
                 if last_error:
@@ -103,7 +102,7 @@ def reencode_flac(input_path: Path, no_backup: bool = False) -> Path | None:
                     f.write(retry_content)
             except Exception as e:
                 logging.debug(f"Failed to record failure in {log_file}: {e}")
-                
+
             # Clean up temp file if it was created
             if temp_output_path.exists():
                 temp_output_path.unlink()
@@ -111,7 +110,7 @@ def reencode_flac(input_path: Path, no_backup: bool = False) -> Path | None:
 
         # Post-processing: Metadata copy and Swap
         _copy_metadata(input_path, temp_output_path)
-        
+
         if no_backup:
             # Delete original file directly (no backup)
             try:
@@ -152,10 +151,10 @@ def _quarantine_original(file_path: Path) -> bool:
         quarantine_dir = file_path.parent / QUARANTINE_FOLDER_NAME
         quarantine_dir.mkdir(exist_ok=True)
         destination = quarantine_dir / file_path.name
-        
+
         if destination.exists():
             destination.unlink()
-            
+
         shutil.move(str(file_path), str(destination))
         logging.debug(f"  [green]✓[/green] Moved original to quarantine: [bold]{QUARANTINE_FOLDER_NAME}[/bold]/[cyan]{file_path.name}[/cyan]")
         return True
@@ -165,8 +164,11 @@ def _quarantine_original(file_path: Path) -> bool:
 
 def _copy_metadata(source: Path, dest: Path):
     try:
-        original = FLAC(source); repaired = FLAC(dest)
-        repaired.clear(); repaired.update(original); repaired.save()
+        original = FLAC(source)
+        repaired = FLAC(dest)
+        repaired.clear()
+        repaired.update(original)
+        repaired.save()
         logging.debug("  [green]✓[/green] Copied metadata.")
     except Exception as e:
         logging.warning(f"  [yellow]⚠[/yellow] Failed to copy metadata: {e}")

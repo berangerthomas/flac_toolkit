@@ -8,7 +8,7 @@ import re
 import numpy as np
 import soundfile as sf
 from pathlib import Path
-from typing import List, Dict, Any, Tuple, Optional
+from typing import Any, Optional
 
 from mutagen.flac import FLAC, FLACNoHeaderError
 from mutagen.mp3 import HeaderNotFoundError
@@ -17,9 +17,14 @@ from pathvalidate import validate_filename, ValidationError
 from flac_toolkit.validator import RFC9639Validator
 
 
-def analyze_flac_comprehensive(file_path: Path) -> Dict[str, Any]:
+def _get_tag(tags: dict, key: str) -> str:
+    """Safely extract first value of a Vorbis comment field."""
+    return (tags.get(key) or [''])[0]
+
+
+def analyze_flac_comprehensive(file_path: Path) -> dict[str, Any]:
     """Performs a comprehensive analysis of a FLAC file using multiple techniques."""
-    result: Dict[str, Any] = {
+    result: dict[str, Any] = {
         'file': str(file_path), 'status': 'INVALID', 'errors': [], 'warnings': [],
         'info': {}, 'metrics': {}, 'tags': {},
         'repair_suggestions': [], 'rfc9639': {}
@@ -28,10 +33,10 @@ def analyze_flac_comprehensive(file_path: Path) -> Dict[str, Any]:
     # Run RFC 9639 validation first
     validator = RFC9639Validator(file_path)
     validation_result = validator.validate()
-    
+
     # Store RFC 9639 results for detailed report popup
     result['rfc9639'] = validation_result.to_dict()
-    
+
     # Copy RFC 9639 errors/warnings to main result
     for e in validation_result.errors:
         result['errors'].append(f"[{e.code}] {e.message}")
@@ -40,22 +45,22 @@ def analyze_flac_comprehensive(file_path: Path) -> Dict[str, Any]:
 
     try:
         audio = FLAC(file_path)
-        
+
         # Formatted info for display
         result['info'] = {
-            'duration': f"{audio.info.length:.2f}s", 
+            'duration': f"{audio.info.length:.2f}s",
             'sample_rate': audio.info.sample_rate,
-            'channels': audio.info.channels, 
+            'channels': audio.info.channels,
             'bits_per_sample': audio.info.bits_per_sample,
             'bitrate': f"{audio.info.bitrate // 1000} kbps"
         }
 
         # Raw metrics for DataFrame/Reporting
         md5_header = format(audio.info.md5_signature, '032x') if audio.info.md5_signature else None
-        
+
         # Calculate MD5 (Pure Python)
         md5_calculated, md5_error = _calculate_audio_md5(file_path, audio.info.bits_per_sample)
-        
+
         result['metrics'] = {
             'duration_seconds': audio.info.length,
             'sample_rate': audio.info.sample_rate,
@@ -66,7 +71,7 @@ def analyze_flac_comprehensive(file_path: Path) -> Dict[str, Any]:
             'md5_header': md5_header,
             'md5_calculated': md5_calculated
         }
-        
+
         if md5_error:
             result['errors'].append(f"MD5 Calculation Error: {md5_error}")
         elif md5_header and md5_calculated and md5_header != md5_calculated:
@@ -75,15 +80,15 @@ def analyze_flac_comprehensive(file_path: Path) -> Dict[str, Any]:
         # Metadata tags
         tags: Any = audio.tags if audio.tags else {}
         result['tags'] = {
-            'artist': (tags.get('artist') or [''])[0],
-            'album': (tags.get('album') or [''])[0],
-            'title': (tags.get('title') or [''])[0],
-            'genre': (tags.get('genre') or [''])[0],
-            'date': (tags.get('date') or [''])[0],
-            'tracknumber': (tags.get('tracknumber') or [''])[0],
-            'albumartist': (tags.get('albumartist') or [''])[0],
-            'replaygain_track_gain': (tags.get('replaygain_track_gain') or [''])[0],
-            'replaygain_track_peak': (tags.get('replaygain_track_peak') or [''])[0],
+            'artist': _get_tag(tags, 'artist'),
+            'album': _get_tag(tags, 'album'),
+            'title': _get_tag(tags, 'title'),
+            'genre': _get_tag(tags, 'genre'),
+            'date': _get_tag(tags, 'date'),
+            'tracknumber': _get_tag(tags, 'tracknumber'),
+            'albumartist': _get_tag(tags, 'albumartist'),
+            'replaygain_track_gain': _get_tag(tags, 'replaygain_track_gain'),
+            'replaygain_track_peak': _get_tag(tags, 'replaygain_track_peak'),
         }
 
         result['warnings'].extend(_analyze_filename_compatibility(file_path.name))
@@ -92,7 +97,7 @@ def analyze_flac_comprehensive(file_path: Path) -> Dict[str, Any]:
         result['errors'].append(f"Structure Error: {e}")
     except Exception as e:
         result['errors'].append(f"Generic Error: {e}")
-    
+
     # Determine status based on RFC 9639 validation
     if validation_result.is_valid:
         if result['warnings']:
@@ -101,15 +106,15 @@ def analyze_flac_comprehensive(file_path: Path) -> Dict[str, Any]:
             result['status'] = 'VALID'
     else:
         result['status'] = 'INVALID'
-    
+
     result['repair_suggestions'] = _generate_repair_suggestions(result)
-    
+
     return result
 
 
-def _analyze_filename_compatibility(filename: str) -> List[str]:
+def _analyze_filename_compatibility(filename: str) -> list[str]:
     """Analyzes filename for cross-platform compatibility."""
-    warnings: List[str] = []
+    warnings: list[str] = []
     try:
         validate_filename(filename, platform="universal")
     except ValidationError as e:
@@ -119,7 +124,7 @@ def _analyze_filename_compatibility(filename: str) -> List[str]:
     return warnings
 
 
-def _calculate_audio_md5(file_path: Path, bits_per_sample: int) -> Tuple[Optional[str], Optional[str]]:
+def _calculate_audio_md5(file_path: Path, bits_per_sample: int) -> tuple[Optional[str], Optional[str]]:
     """
     Calculates the MD5 of the raw audio samples using soundfile and numpy.
     FLAC MD5 is computed over signed little-endian interleaved samples.
@@ -174,9 +179,9 @@ def _calculate_audio_md5(file_path: Path, bits_per_sample: int) -> Tuple[Optiona
         return None, error_msg
 
 
-def _generate_repair_suggestions(result: Dict[str, Any]) -> List[Dict[str, str]]:
+def _generate_repair_suggestions(result: dict[str, Any]) -> list[dict[str, str]]:
     """Generate repair suggestions based on analysis result."""
-    suggestions: List[Dict[str, str]] = []
+    suggestions: list[dict[str, str]] = []
     if result['status'] == 'INVALID':
         suggestions.append({'action': 'reencode', 'reason': 'Structural corruption detected.'})
     elif result['warnings']:
