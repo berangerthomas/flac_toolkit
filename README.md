@@ -226,5 +226,3 @@ Basic checks for bit depth (4–24 bits as info), sample rate, block size limits
 ## Related Documents
 
 - [RFC 9639](https://datatracker.ietf.org/doc/rfc9639/) — Free Lossless Audio Codec (FLAC), IETF, December 2024.
-- `flac_rfc9639_conformite.md` — internal design notes (moved to `docs/dev/`).
-- `flac_toolkit_improvement.md` — bug / enhancement tracking (moved to `docs/dev/`).
