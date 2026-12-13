@@ -15,6 +15,7 @@ from mutagen.mp3 import HeaderNotFoundError
 from pathvalidate import validate_filename, ValidationError
 
 from flac_toolkit.validator import RFC9639Validator
+from flac_toolkit.md5_utils import md5_is_set
 
 
 def _get_tag(tags: dict, key: str) -> str:
@@ -56,7 +57,8 @@ def analyze_flac_comprehensive(file_path: Path) -> dict[str, Any]:
         }
 
         # Raw metrics for DataFrame/Reporting
-        md5_header = format(audio.info.md5_signature, '032x') if audio.info.md5_signature else None
+        stored_md5 = audio.info.md5_signature
+        md5_header = format(stored_md5, '032x') if md5_is_set(stored_md5) else None
 
         # Calculate MD5 (Pure Python)
         md5_calculated, md5_error = _calculate_audio_md5(file_path, audio.info.bits_per_sample)
@@ -69,7 +71,8 @@ def analyze_flac_comprehensive(file_path: Path) -> dict[str, Any]:
             'bitrate_kbps': int(audio.info.bitrate / 1000) if audio.info.bitrate else 0,
             'filesize_mb': round(file_path.stat().st_size / (1024 * 1024), 2),
             'md5_header': md5_header,
-            'md5_calculated': md5_calculated
+            'md5_calculated': md5_calculated,
+            'md5_calculation_error': md5_error,
         }
 
         if md5_error:
@@ -98,9 +101,16 @@ def analyze_flac_comprehensive(file_path: Path) -> dict[str, Any]:
     except Exception as e:
         result['errors'].append(f"Generic Error: {e}")
 
-    # Determine status based on RFC 9639 validation
+    # Keep checksum failures visible in the summary status without treating the
+    # decoded audio as structurally invalid.
+    metrics = result.get('metrics') or {}
+    md5_mismatch = (
+        md5_is_set(metrics.get('md5_header'))
+        and md5_is_set(metrics.get('md5_calculated'))
+        and str(metrics['md5_header']).lower() != str(metrics['md5_calculated']).lower()
+    )
     if validation_result.is_valid:
-        if result['warnings']:
+        if result['warnings'] or metrics.get('md5_calculation_error') or md5_mismatch:
             result['status'] = 'VALID (with warnings)'
         else:
             result['status'] = 'VALID'

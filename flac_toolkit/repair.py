@@ -11,6 +11,7 @@ from unidecode import unidecode
 from pathvalidate import sanitize_filename
 
 from flac_toolkit.constants import QUARANTINE_FOLDER_NAME
+from flac_toolkit.md5_utils import md5_is_set
 
 
 def repair_worker(file_path: Path, force: bool, no_backup: bool):
@@ -33,6 +34,35 @@ def repair_worker(file_path: Path, force: bool, no_backup: bool):
         elif suggestion['action'] == 'rename':
             repair_filename(file_path)
 
+
+
+def fill_missing_streaminfo_md5(file_path: Path, no_backup: bool) -> dict[str, str]:
+    """Re-encode one FLAC whose STREAMINFO MD5 is unset, then verify it is present."""
+    try:
+        current_md5 = FLAC(file_path).info.md5_signature
+    except Exception as exc:
+        return {"file": str(file_path), "status": "failed", "reason": f"cannot read STREAMINFO: {exc}"}
+
+    if md5_is_set(current_md5):
+        return {"file": str(file_path), "status": "skipped", "reason": "STREAMINFO MD5 already set"}
+
+    repaired_path = reencode_flac(file_path, no_backup=no_backup)
+    if repaired_path is None:
+        return {"file": str(file_path), "status": "failed", "reason": "re-encoding failed"}
+    if repaired_path != file_path:
+        return {
+            "file": str(file_path), "status": "failed",
+            "reason": f"re-encoded output was left at {repaired_path}; original path was not replaced",
+        }
+
+    try:
+        new_md5 = FLAC(file_path).info.md5_signature
+    except Exception as exc:
+        return {"file": str(file_path), "status": "failed", "reason": f"cannot verify output: {exc}"}
+    if not md5_is_set(new_md5):
+        return {"file": str(file_path), "status": "failed", "reason": "encoder left STREAMINFO MD5 unset"}
+    logging.debug(f"STREAMINFO MD5 populated for {file_path.name}.")
+    return {"file": str(file_path), "status": "updated", "reason": "STREAMINFO MD5 populated"}
 
 
 def repair_filename(file_path: Path) -> Path:

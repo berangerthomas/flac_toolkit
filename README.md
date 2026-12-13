@@ -70,7 +70,8 @@ python -m flac_toolkit <command> [options] <target_paths...>
 |-------------------------|------------------|-----------------------------------------------------|
 | `-o`, `--output`        | validate, report | Output path for the HTML report (auto‑derived if omitted). |
 | `-w`, `--workers N`     | validate, repair | Number of parallel workers (≥ 1).                   |
-| `--check-duplicates`    | validate         | Enable the Duplicates tab (reuses MD5 from validation). |
+| `--check-duplicates`    | validate         | Enable the Duplicates tab (uses MD5 recalculated from decoded audio). |
+| `--fill-md5`            | repair           | Re-encode only files with an unset STREAMINFO MD5. |
 | `--force`               | repair           | Re‑encode all files, even if valid.                 |
 | `--no-backup`           | repair           | Delete original files instead of quarantining.      |
 | `--assume-album`        | replaygain       | Treat all input files as a single album.            |
@@ -101,7 +102,7 @@ Output: `flac_validation_report_Music.html` + `.json`.
 python -m flac_toolkit validate --check-duplicates ~/Music/
 ```
 
-The HTML report gains a **Duplicates** tab showing groups of files that share the same audio content. No extra I/O — MD5 values from validation are re-used.
+The HTML report gains a **Duplicates** tab showing groups of files that share the same audio content. Validation recalculates the audio MD5 from decoded samples, so a missing STREAMINFO MD5 does not prevent comparison when recalculation succeeds. The console reports files that could not be hashed and marks an incomplete comparison.
 
 ### Repair only invalid files
 
@@ -110,6 +111,14 @@ python -m flac_toolkit repair ~/Music/
 ```
 
 Originals are moved to `_flac_toolkit_quarantine/`. Repaired files replace the originals.
+
+### Fill missing STREAMINFO audio MD5 values
+
+```bash
+python -m flac_toolkit repair --fill-md5 ~/Music/
+```
+
+Only files whose STREAMINFO MD5 is unset are re-encoded; files with a stored value are skipped. The new FLAC is checked for a populated STREAMINFO MD5, and the original is quarantined unless `--no-backup` is specified. This operation calculates a checksum for the audio currently in the file; it cannot establish whether that audio matches an earlier intended version.
 
 ### Force re-encode specific files
 

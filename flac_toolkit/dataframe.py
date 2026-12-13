@@ -12,6 +12,7 @@ from importlib.resources import files
 import pandas as pd
 
 from flac_toolkit._version import __version__
+from flac_toolkit.md5_utils import summarize_audio_md5
 
 
 def create_dataframe(results: list[dict[str, Any]]) -> pd.DataFrame:
@@ -166,6 +167,7 @@ def generate_html_report(df: pd.DataFrame, output_path: Path, duplicate_groups=N
 
     # --- Data preparation ------------------------------------------------
     df_clean = df.fillna('')
+    md5_stats = summarize_audio_md5(df_clean.to_dict(orient='records'))
     data_json = _safe_json_for_html(
         df_clean.to_json(orient='records', force_ascii=False)
     )
@@ -231,6 +233,9 @@ def generate_html_report(df: pd.DataFrame, output_path: Path, duplicate_groups=N
     html = html.replace('%%DEDUPE_GROUPS%%', str(dedupe_total_groups))
     html = html.replace('%%DEDUPE_FILES%%',  str(dedupe_total_files))
     html = html.replace('%%DEDUPE_STRICT%%', str(dedupe_strict_sets))
+    html = html.replace('%%MD5_STATS%%', json.dumps(md5_stats))
+    html = html.replace('%%MD5_CALCULATED_DISPLAY%%', f"{md5_stats['calculated']:,}")
+    html = html.replace('%%MD5_TOTAL_DISPLAY%%', f"{md5_stats['total']:,}")
     # Data payloads last
     html = html.replace('%%TABLE_DATA%%',    data_json)
     html = html.replace('%%DEDUPE_DATA%%',   dedupe_data_json)

@@ -121,6 +121,7 @@ h1{flex:0 0 auto;font-size:18px;margin:0 0 15px 0;color:#2c3e50;font-weight:600}
 .report-item-value.mono{font-family:'SF Mono',Monaco,Consolas,monospace;font-size:10px}
 .report-item-value.good{color:#0ca678}
 .report-item-value.bad{color:#fa5252}
+.report-item-value.warning{color:#f59f00}
 
 /* === Check Lists === */
 .check-list{list-style:none;padding:0;margin:0}
@@ -181,6 +182,7 @@ h1{flex:0 0 auto;font-size:18px;margin:0 0 15px 0;color:#2c3e50;font-weight:600}
         <div class="summary-item stat-valid"><strong>Valid:</strong> %%VALID_COUNT%%</div>
         <div class="summary-item stat-warning"><strong>Warnings:</strong> %%WARNING_COUNT%%</div>
         <div class="summary-item stat-invalid"><strong>Invalid:</strong> %%INVALID_COUNT%%</div>
+        <div class="summary-item"><strong>Audio MD5:</strong> %%MD5_CALCULATED_DISPLAY%% / %%MD5_TOTAL_DISPLAY%% calculated</div>
     </div>
     <div class="controls">
         <input type="text" id="search-input" class="search-box" placeholder="Filter records...">
@@ -240,6 +242,7 @@ try {
 
 var HAS_DUPES_TAB = %%HAS_DUPES_TAB%%;
 var DEDUPE_STATS  = {groups: %%DEDUPE_GROUPS%%, files: %%DEDUPE_FILES%%, strict: %%DEDUPE_STRICT%%};
+var MD5_STATS = %%MD5_STATS%%;
 var GROUP_COLORS  = ["#e3f2fd","#f1f8e9","#fff3e0"];
 var currentReportData = null;
 var table = null;
@@ -269,6 +272,32 @@ function escapeAttr(text) {
         .replace(/"/g, "&quot;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;");
+}
+
+function md5IsSet(value) {
+    if (value === null || typeof value === "undefined") return false;
+    var text = String(value).trim();
+    return text !== "" && !/^0+$/.test(text);
+}
+
+function md5Info(rowData) {
+    var header = md5IsSet(rowData.md5_header) ? String(rowData.md5_header) : "";
+    var calculated = md5IsSet(rowData.md5_calculated) ? String(rowData.md5_calculated) : "";
+    var info = {header: header, calculated: calculated, match: false, status: "", cls: "warning"};
+    if (!calculated) {
+        info.status = rowData.md5_calculation_error ? "Audio MD5 calculation failed" : "Audio MD5 unavailable";
+    } else if (!header) {
+        info.status = "STREAMINFO MD5 unset; audio MD5 calculated";
+    } else if (header.toLowerCase() !== calculated.toLowerCase()) {
+        info.status = "Stored and calculated MD5 differ";
+        info.cls = "bad";
+    } else {
+        info.status = "Stored and calculated MD5 match";
+        info.cls = "good";
+        info.match = true;
+    }
+    info.error = rowData.md5_calculation_error || "";
+    return info;
 }
 
 function showToast(msg) {
@@ -370,10 +399,12 @@ function openReport(rowData) {
     h += "</div></div>";
 
     // MD5
-    var md5Match = rowData.md5_header && rowData.md5_calculated && rowData.md5_header === rowData.md5_calculated;
+    var checksum = md5Info(rowData);
     h += '<div class="report-section"><h3>&#128274; MD5 Verification</h3><div class="report-grid report-grid-2col">';
-    h += gridItemMono("Header MD5", si.md5_signature || rowData.md5_header || "N/A");
-    h += gridItemMono("Calculated MD5", rowData.md5_calculated || "N/A", md5Match ? "good" : "bad");
+    h += gridItem("Checksum Status", checksum.status, checksum.cls);
+    h += gridItemMono("Header MD5", checksum.header || "Not set", checksum.header ? "good" : "warning");
+    h += gridItemMono("Calculated MD5", checksum.calculated || "Unavailable", checksum.calculated ? "good" : "warning");
+    if (checksum.error) h += gridItem("Calculation details", checksum.error, "warning");
     h += "</div></div>";
 
     // Tags
@@ -413,6 +444,7 @@ function openReport(rowData) {
 function copyReport(format) {
     if (!currentReportData) return;
     var d = currentReportData;
+    var checksum = md5Info(d);
 
     var rfc = {};
     try { rfc = JSON.parse(d.rfc9639_json || "{}"); } catch(e) { /* ignore */ }
@@ -437,9 +469,10 @@ function copyReport(format) {
                     max_block_size: si.max_block_size || null,
                     audio_offset: rfc.audio_offset || null,
                     audio_size_mb: rfc.audio_size ? (rfc.audio_size / 1024 / 1024).toFixed(2) : null},
-            md5: {header: si.md5_signature || d.md5_header || null,
-                  calculated: d.md5_calculated || null,
-                  match: !!(d.md5_header && d.md5_calculated && d.md5_header === d.md5_calculated)},
+            md5: {header: checksum.header || null,
+                  calculated: checksum.calculated || null,
+                  status: checksum.status,
+                  match: checksum.match},
             tags: {},
             metadata_blocks: (rfc.metadata_blocks || []).map(function(b){
                 return {type: BLOCK_TYPES[b.type] || "#"+b.type, type_id: b.type,
@@ -469,8 +502,9 @@ function copyReport(format) {
         text += "| **Audio Offset** | " + (rfc.audio_offset || 0).toLocaleString() + " bytes |\n";
         text += "| **Audio Size** | " + ((rfc.audio_size || 0) / 1024 / 1024).toFixed(2) + " MB |\n\n";
         text += "## MD5\n| Type | Value |\n|------|-------|\n";
-        text += "| Header | `" + (si.md5_signature || d.md5_header || "N/A") + "` |\n";
-        text += "| Calculated | `" + (d.md5_calculated || "N/A") + "` |\n\n";
+        text += "| Status | " + checksum.status + " |\n";
+        text += "| Header | `" + (checksum.header || "Not set") + "` |\n";
+        text += "| Calculated | `" + (checksum.calculated || "Unavailable") + "` |\n\n";
         var tagsFound = TAG_KEYS.filter(function(k){ return d[k]; });
         if (tagsFound.length) {
             text += "## Tags\n| Tag | Value |\n|-----|-------|\n";
@@ -518,8 +552,9 @@ function copyReport(format) {
         text += "  Audio Offset: " + (rfc.audio_offset || 0).toLocaleString() + " bytes\n";
         text += "  Audio Size: " + ((rfc.audio_size || 0) / 1024 / 1024).toFixed(2) + " MB\n\n";
         text += "MD5:\n";
-        text += "  Header:     " + (si.md5_signature || d.md5_header || "N/A") + "\n";
-        text += "  Calculated: " + (d.md5_calculated || "N/A") + "\n\n";
+        text += "  Status:     " + checksum.status + "\n";
+        text += "  Header:     " + (checksum.header || "Not set") + "\n";
+        text += "  Calculated: " + (checksum.calculated || "Unavailable") + "\n\n";
         var tagsF = TAG_KEYS.filter(function(k){ return d[k]; });
         if (tagsF.length) {
             text += "Tags:\n";
@@ -710,7 +745,12 @@ document.addEventListener("DOMContentLoaded", function() {
         document.getElementById("dedupe-summary").innerHTML =
             '<div class="summary-item"><strong>Duplicate Groups:</strong> ' + DEDUPE_STATS.groups + "</div>" +
             '<div class="summary-item"><strong>Total Duplicate Files:</strong> ' + DEDUPE_STATS.files + "</div>" +
-            '<div class="summary-item stat-invalid"><strong>Strict Sets:</strong> ' + DEDUPE_STATS.strict + "</div>";
+            '<div class="summary-item stat-invalid"><strong>Strict Sets:</strong> ' + DEDUPE_STATS.strict + "</div>" +
+            '<div class="summary-item"><strong>Audio MD5 available:</strong> ' + MD5_STATS.calculated + " / " + MD5_STATS.total + "</div>" +
+            '<div class="summary-item stat-warning"><strong>STREAMINFO MD5 unset:</strong> ' + MD5_STATS.stored_missing + "</div>" +
+            '<div class="summary-item stat-warning"><strong>STREAMINFO MD5 unreadable:</strong> ' + MD5_STATS.stored_unknown + "</div>" +
+            '<div class="summary-item stat-warning"><strong>Audio MD5 unavailable:</strong> ' + MD5_STATS.calculation_unavailable + "</div>" +
+            '<div class="summary-item stat-invalid"><strong>MD5 mismatches:</strong> ' + MD5_STATS.mismatches + "</div>";
 
         document.querySelectorAll(".tab-btn").forEach(function(btn) {
             btn.addEventListener("click", function(){ switchTab(this.dataset.tab); });

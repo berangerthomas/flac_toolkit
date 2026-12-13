@@ -24,6 +24,7 @@ def validate(args):
     from flac_toolkit.core import collect_flac_files, run_parallel
     from flac_toolkit.analyzer import analyze_flac_comprehensive
     from flac_toolkit.dataframe import create_dataframe, generate_html_report
+    from flac_toolkit.md5_utils import md5_is_set, summarize_audio_md5
 
     logging.info("[bold cyan]VALIDATE Mode[/bold cyan] - [white]RFC 9639 Compliance Check[/white]\n" + "=" * 50)
 
@@ -54,6 +55,23 @@ def validate(args):
     logging.info(f"✗ Invalid files: {invalid_count}")
     logging.info(f"{'='*70}")
 
+    md5_summary = summarize_audio_md5(results)
+    if md5_summary['stored_missing']:
+        logging.warning(
+            f"STREAMINFO MD5 is unset in {md5_summary['stored_missing']} file(s); "
+            f"audio MD5 was recalculated for {md5_summary['calculated']} of {md5_summary['total']} file(s)."
+        )
+    if md5_summary['stored_unknown']:
+        logging.warning(
+            f"STREAMINFO MD5 could not be read for {md5_summary['stored_unknown']} file(s)."
+        )
+    if md5_summary['calculation_unavailable']:
+        logging.warning(
+            f"Audio MD5 could not be calculated for {md5_summary['calculation_unavailable']} file(s)."
+        )
+    if md5_summary['mismatches']:
+        logging.warning(f"Stored and recalculated audio MD5 differ for {md5_summary['mismatches']} file(s).")
+
     # Duplicate detection: MD5s already computed during validation — no extra I/O.
     duplicate_groups = None
     if args.check_duplicates:
@@ -63,7 +81,7 @@ def validate(args):
         audio_md5_map: dict = defaultdict(list)
         for r in results:
             md5 = (r.get('metrics') or {}).get('md5_calculated')
-            if md5:
+            if md5_is_set(md5):
                 audio_md5_map[md5].append(Path(r['file']))
 
         duplicate_groups = build_duplicate_groups(audio_md5_map)
@@ -73,10 +91,19 @@ def validate(args):
             strict_sets = sum(len(g.strict_groups) for g in duplicate_groups)
             logging.info(
                 f"Found [bold]{len(duplicate_groups)}[/bold] duplicate groups "
-                f"({total_dup_files} files, {strict_sets} strict sets)."
+                f"({total_dup_files} files, {strict_sets} strict sets; "
+                f"{md5_summary['calculated']} files compared)."
             )
         else:
-            logging.info("No audio duplicates found.")
+            logging.info(
+                f"No audio duplicates found among {md5_summary['calculated']} files "
+                "with a calculated audio MD5."
+            )
+        if md5_summary['calculation_unavailable']:
+            logging.warning(
+                f"Duplicate comparison incomplete: {md5_summary['calculation_unavailable']} "
+                "file(s) had no calculated audio MD5."
+            )
 
     logging.info("\nGenerating HTML report...")
     df = create_dataframe(results)
@@ -95,14 +122,16 @@ def repair(args):
     """
     from pathlib import Path
     from flac_toolkit.core import collect_flac_files, run_parallel
-    from flac_toolkit.repair import repair_worker
+    from flac_toolkit.repair import repair_worker, fill_missing_streaminfo_md5
 
     force = args.force
     no_backup = args.no_backup
     workers = args.workers
     target_paths = [Path(p) for p in args.target_paths]
 
-    if force:
+    if args.fill_md5:
+        logging.info("[bold cyan]REPAIR Mode (MD5)[/bold cyan] - [white]Filling missing STREAMINFO MD5 values[/white]\n" + "=" * 50)
+    elif force:
         logging.info("[bold yellow]REPAIR Mode (Forced)[/bold yellow] - [white]Re-encoding all files[/white]\n" + "=" * 50)
     else:
         logging.info("[bold cyan]REPAIR Mode (Auto)[/bold cyan] - [white]Validating and repairing problematic files[/white]\n" + "=" * 50)
@@ -121,6 +150,26 @@ def repair(args):
 
     files = collect_flac_files(target_paths)
     if not files:
+        return
+
+    if args.fill_md5:
+        if not (shutil.which('flac') or shutil.which('ffmpeg')):
+            logging.error("No encoder found (flac or ffmpeg required to fill missing STREAMINFO MD5 values).")
+            return
+        results = run_parallel(
+            files, fill_missing_streaminfo_md5, workers,
+            "Filling missing STREAMINFO MD5 values...",
+            worker_args=(no_backup,), collect_results=True
+        )
+        updated = sum(1 for r in results if r and r.get('status') == 'updated')
+        skipped = sum(1 for r in results if r and r.get('status') == 'skipped')
+        failed = sum(1 for r in results if not r or r.get('status') == 'failed')
+        logging.info(
+            f"STREAMINFO MD5 update complete: {updated} updated, {skipped} already set, {failed} failed."
+        )
+        for result in results:
+            if result and result.get('status') == 'failed':
+                logging.warning(f"Could not update MD5 for {result.get('file')}: {result.get('reason')}")
         return
 
     run_parallel(
@@ -217,7 +266,9 @@ def main():
     # Repair command
     repair_parser = subparsers.add_parser('repair', help='Repair files based on validation. Use --force to re-encode all.')
     repair_parser.add_argument('target_paths', nargs='+', help='One or more files or directories to process.')
-    repair_parser.add_argument('--force', action='store_true', help='Force re-encoding on all files.')
+    repair_mode = repair_parser.add_mutually_exclusive_group()
+    repair_mode.add_argument('--force', action='store_true', help='Force re-encoding on all files.')
+    repair_mode.add_argument('--fill-md5', dest='fill_md5', action='store_true', help='Re-encode only files with an unset STREAMINFO MD5.')
     repair_parser.add_argument('--no-backup', action='store_true', help='Delete original files instead of quarantining (saves disk space).')
     repair_parser.add_argument('-w', '--workers', type=positive_int, default=None, metavar='N', help='Number of parallel workers (>= 1).')
 
